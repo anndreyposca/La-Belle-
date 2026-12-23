@@ -2,24 +2,26 @@ import React, { useState } from 'react';
 import './App.css';
 import ProductCatalog from './ProductCatalog';
 
-const CATALOG_URL = 'https://la-belle-cosmeticos.com'; // Substitua com o URL do seu site
-
 function App() {
   const [selectedProduct, setSelectedProduct] = useState(null);
 
   return (
     <div className="container">
-      <nav className="topnav">
+      <header className="topnav">
         <div className="logo-container">
           <h1 className="logo">La Belle</h1>
           <div className="logo-underline"></div>
+          <span className="logo-subtitle">Cosméticos</span>
         </div>
-        <div style={{ color: '#777', fontSize: '0.8em', textAlign: 'center' }}>
+        <div className="owner-name">
           Rosana Posca de Souza
         </div>
-      </nav>
+      </header>
 
-      <ProductCatalog selectedProduct={selectedProduct} setSelectedProduct={setSelectedProduct} />
+      <ProductCatalog
+        selectedProduct={selectedProduct}
+        setSelectedProduct={setSelectedProduct}
+      />
     </div>
   );
 }
