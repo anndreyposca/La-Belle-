@@ -14,6 +14,9 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
+  // Fotos selecionadas para envio no WhatsApp
+  const [selectedShareImages, setSelectedShareImages] = useState([]);
+
   // Estados de edição
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editNome, setEditNome] = useState('');
@@ -31,6 +34,15 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
     carregarProdutos();
   }, []);
 
+  // Sempre que abrir um produto, marca todas as fotos por padrão
+  useEffect(() => {
+    if (selectedProduct && Array.isArray(selectedProduct.imagens_url)) {
+      setSelectedShareImages([...selectedProduct.imagens_url]);
+    } else {
+      setSelectedShareImages([]);
+    }
+  }, [selectedProduct]);
+
   async function carregarProdutos() {
     const { data, error } = await supabase
       .from('produtos')
@@ -44,7 +56,6 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
     }
   }
 
-  // Extrai o caminho do arquivo no bucket a partir da URL pública para apagar do Storage
   function extrairCaminhoStorage(url) {
     try {
       const marcador = '/storage/v1/object/public/imagens/';
@@ -92,7 +103,6 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
         imageUrls.push(urlData.publicUrl);
       }
 
-      // Envia preco: 0 apenas para manter compatibilidade caso a coluna seja obrigatória no banco
       const { error: dbError } = await supabase
         .from('produtos')
         .insert([{ nome: nomeProd, preco: 0, descricao: descProd, imagens_url: imageUrls }]);
@@ -190,7 +200,6 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
         console.error('Erro ao atualizar produto:', error);
         alert('Erro ao atualizar o produto. Tente novamente.');
       } else {
-        // Apaga do Storage as imagens antigas que foram removidas
         if (removedEditImagens.length > 0) {
           await apagarImagensDoStorage(removedEditImagens);
         }
@@ -234,7 +243,28 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
       : description;
   };
 
-  // Compartilha TODAS as imagens + nome e descrição (sem link do site e sem preço)
+  // Marca ou desmarca uma foto individual para envio
+  const toggleShareImage = (imageUrl) => {
+    setSelectedShareImages((prev) =>
+      prev.includes(imageUrl)
+        ? prev.filter((url) => url !== imageUrl)
+        : [...prev, imageUrl]
+    );
+  };
+
+  // Alterna entre selecionar todas ou desmarcar todas
+  const toggleAllShareImages = () => {
+    const todas = Array.isArray(selectedProduct?.imagens_url)
+      ? selectedProduct.imagens_url
+      : [];
+    if (selectedShareImages.length === todas.length) {
+      setSelectedShareImages([]);
+    } else {
+      setSelectedShareImages([...todas]);
+    }
+  };
+
+  // Compartilha APENAS as imagens selecionadas + nome e descrição
   const shareOnWhatsApp = async () => {
     if (!selectedProduct) return;
 
@@ -242,16 +272,14 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
       ? `*${selectedProduct.nome}*\n\n${selectedProduct.descricao}`
       : `*${selectedProduct.nome}*`;
 
-    const urls = Array.isArray(selectedProduct.imagens_url)
-      ? selectedProduct.imagens_url
-      : [];
+    const urlsSelecionadas = selectedShareImages;
 
     setIsSharing(true);
     try {
-      if (navigator.share && urls.length > 0) {
+      if (navigator.share && urlsSelecionadas.length > 0) {
         const arquivos = [];
-        for (let i = 0; i < urls.length; i++) {
-          const response = await fetch(urls[i]);
+        for (let i = 0; i < urlsSelecionadas.length; i++) {
+          const response = await fetch(urlsSelecionadas[i]);
           const blob = await response.blob();
           const extensao = blob.type.split('/')[1] || 'jpg';
           const file = new File([blob], `produto_${i + 1}.${extensao}`, {
@@ -270,7 +298,7 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
         }
       }
 
-      // Plano B para computador (onde o navegador não anexa arquivos direto no WhatsApp Web)
+      // Plano B (computador ou quando nenhuma foto foi marcada)
       const encodedMessage = encodeURIComponent(textoMensagem);
       window.open(`https://wa.me/?text=${encodedMessage}`, '_blank');
     } catch (err) {
@@ -318,313 +346,14 @@ function ProductCatalog({ selectedProduct, setSelectedProduct }) {
     return name.includes(search);
   });
 
-  return (
-    <div className="product-catalog-container">
-      <div className="catalog-toolbar">
-        <div className="search-box">
-          <i className="fas fa-search search-icon"></i>
-          <input
-            type="text"
-            placeholder="Pesquisar produto..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="search-input"
-          />
-        </div>
-        <button onClick={openModal} className="add-product-button">
-          <i className="fas fa-plus"></i> Adicionar Produto
-        </button>
-      </div>
+  const totalFotosProduto = Array.isArray(selectedProduct?.imagens_url)
+    ? selectedProduct.imagens_url.length
+    : 0;
 
-      {/* Modal: Adicionar Produto */}
-      {isModalOpen && (
-        <div className="modal" onClick={closeModal}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <button className="close" onClick={closeModal} aria-label="Fechar">&times;</button>
-            <h2>Novo Produto</h2>
-            <form id="formProduto" onSubmit={handleSubmit} className="product-form">
-              <label>
-                Nome do Produto
-                <input
-                  type="text"
-                  placeholder="Ex: Hidratante Corporal..."
-                  required
-                  value={nome}
-                  onChange={(e) => setNome(e.target.value)}
-                />
-              </label>
-
-              <label>
-                Descrição
-                <textarea
-                  rows="4"
-                  placeholder="Detalhes que serão enviados para a cliente no WhatsApp..."
-                  value={descricao}
-                  onChange={(e) => setDescricao(e.target.value)}
-                />
-              </label>
-
-              <label>
-                Imagens do Produto
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleImageChange}
-                />
-              </label>
-
-              {imagens.length > 0 && (
-                <div className="preview-grid">
-                  {imagens.map((imagem, index) => (
-                    <div key={index} className="image-preview-container">
-                      <img src={URL.createObjectURL(imagem)} alt={`Prévia ${index + 1}`} />
-                      <button
-                        type="button"
-                        className="remove-image-button"
-                        onClick={() => removeImage(index)}
-                        title="Remover imagem"
-                      >
-                        &times;
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <button type="submit" className="primary-btn" disabled={isSaving}>
-                {isSaving ? 'Salvando...' : 'Salvar Produto'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Lista de Produtos */}
-      {filteredProducts.length === 0 ? (
-        <div className="empty-state">
-          <p>Nenhum produto encontrado.</p>
-        </div>
-      ) : (
-        <div className="product-list">
-          {filteredProducts.map((produto) => {
-            const primeiraFoto =
-              Array.isArray(produto.imagens_url) && produto.imagens_url.length > 0
-                ? produto.imagens_url[0]
-                : null;
-            const totalFotos = Array.isArray(produto.imagens_url)
-              ? produto.imagens_url.length
-              : 0;
-
-            return (
-              <div
-                className="product-card"
-                key={produto.id}
-                onClick={() => setSelectedProduct(produto)}
-              >
-                <div className="product-image-wrapper">
-                  {primeiraFoto ? (
-                    <img src={primeiraFoto} alt={produto.nome} />
-                  ) : (
-                    <div className="no-image-placeholder">Sem imagem</div>
-                  )}
-                  {totalFotos > 1 && (
-                    <span className="photo-count-badge">
-                      <i className="fas fa-images"></i> {totalFotos}
-                    </span>
-                  )}
-                </div>
-                <div className="product-card-body">
-                  <h3>{produto.nome}</h3>
-                  <p className="product-card-desc">
-                    {truncateDescription(produto.descricao, 75)}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Modal: Detalhes do Produto */}
-      {selectedProduct && !isEditModalOpen && !showConfirmation && (
-        <div className="modal" onClick={() => setSelectedProduct(null)}>
-          <div className="modal-content details-modal" onClick={(e) => e.stopPropagation()}>
-            <button className="close" onClick={() => setSelectedProduct(null)} aria-label="Fechar">
-              &times;
-            </button>
-            <h2 className="details-title">{selectedProduct.nome}</h2>
-
-            <div className="details-gallery">
-              {Array.isArray(selectedProduct.imagens_url) &&
-              selectedProduct.imagens_url.length > 0 ? (
-                selectedProduct.imagens_url.map((imageUrl, index) => (
-                  <img
-                    key={index}
-                    src={imageUrl}
-                    alt={`${selectedProduct.nome} ${index + 1}`}
-                  />
-                ))
-              ) : (
-                <p className="no-image-text">Nenhuma imagem cadastrada</p>
-              )}
-            </div>
-
-            {selectedProduct.descricao && (
-              <p className="details-description">{selectedProduct.descricao}</p>
-            )}
-
-            <div className="product-actions">
-              <button
-                className="whatsapp-share-btn"
-                onClick={shareOnWhatsApp}
-                disabled={isSharing}
-              >
-                <i className="fab fa-whatsapp"></i>
-                {isSharing ? ' Preparando fotos...' : ' Enviar no WhatsApp'}
-              </button>
-
-              <div className="secondary-actions">
-                <button
-                  className="icon-button edit-button"
-                  onClick={() => editProduct(selectedProduct)}
-                  title="Editar produto"
-                >
-                  <i className="fas fa-edit"></i>
-                </button>
-                <button
-                  className="icon-button delete-button"
-                  onClick={() => setShowConfirmation(true)}
-                  title="Excluir produto"
-                >
-                  <i className="fas fa-trash-alt"></i>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Editar Produto */}
-      {isEditModalOpen && selectedProduct && (
-        <div className="modal" onClick={() => setIsEditModalOpen(false)}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <button className="close" onClick={() => setIsEditModalOpen(false)} aria-label="Fechar">
-              &times;
-            </button>
-            <h2>Editar Produto</h2>
-
-            <div className="product-form">
-              <label>
-                Nome do Produto
-                <input
-                  type="text"
-                  value={editNome}
-                  onChange={(e) => setEditNome(e.target.value)}
-                />
-              </label>
-
-              <label>
-                Descrição
-                <textarea
-                  rows="4"
-                  value={editDescricao}
-                  onChange={(e) => setEditDescricao(e.target.value)}
-                />
-              </label>
-
-              <label>
-                Imagens Atuais (clique no X para apagar)
-                <div className="preview-grid">
-                  {editImagens.length > 0 ? (
-                    editImagens.map((imageUrl, index) => (
-                      <div key={index} className="image-preview-container">
-                        <img src={imageUrl} alt={`Imagem ${index + 1}`} />
-                        <button
-                          type="button"
-                          className="remove-image-button"
-                          onClick={() => removeEditImage(index)}
-                          title="Remover imagem antiga"
-                        >
-                          &times;
-                        </button>
-                      </div>
-                    ))
-                  ) : (
-                    <span className="helper-text">Nenhuma imagem atual.</span>
-                  )}
-                </div>
-              </label>
-
-              <label>
-                Adicionar Novas Imagens
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleEditImageChange}
-                />
-              </label>
-
-              {newEditImagens.length > 0 && (
-                <div className="preview-grid">
-                  {newEditImagens.map((file, index) => (
-                    <div key={index} className="image-preview-container">
-                      <img src={URL.createObjectURL(file)} alt={`Nova ${index + 1}`} />
-                      <button
-                        type="button"
-                        className="remove-image-button"
-                        onClick={() => removeNewEditImage(index)}
-                        title="Remover nova imagem"
-                      >
-                        &times;
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <button
-                className="primary-btn"
-                onClick={() => handleEditSubmit(selectedProduct.id)}
-                disabled={isSaving}
-              >
-                {isSaving ? 'Salvando...' : 'Salvar Alterações'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Confirmação de Exclusão */}
-      {showConfirmation && selectedProduct && (
-        <div className="modal" onClick={() => setShowConfirmation(false)}>
-          <div className="modal-content confirm-modal" onClick={(e) => e.stopPropagation()}>
-            <h2>Confirmar Exclusão</h2>
-            <p>
-              Tem certeza que deseja excluir <strong>{selectedProduct.nome}</strong>?
-            </p>
-            <div className="confirm-actions">
-              <button
-                className="cancel-btn"
-                onClick={() => setShowConfirmation(false)}
-                disabled={isSaving}
-              >
-                Cancelar
-              </button>
-              <button
-                className="danger-btn"
-                onClick={() => confirmDelete(selectedProduct.id)}
-                disabled={isSaving}
-              >
-                {isSaving ? 'Excluindo...' : 'Sim, excluir'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export default ProductCatalog;
+  const textoBotaoWhatsapp = () => {
+    if (isSharing) return ' Preparando fotos...';
+    if (totalFotosProduto === 0 || selectedShareImages.length === 0) {
+      return ' Enviar só texto';
+    }
+    if (selectedShareImages.length === 1) {
+      return ' Enviar no WhatsApp (1 foto)';
