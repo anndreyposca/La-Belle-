@@ -1,464 +1,630 @@
-    import React, { useState, useEffect } from 'react';
-    import { createClient } from '@supabase/supabase-js';
-    import './ProductCatalog.css';
+import React, { useState, useEffect } from 'react';
+import { createClient } from '@supabase/supabase-js';
+import './ProductCatalog.css';
 
-    const supabaseUrl = 'https://vprvhgfpsrdoucvcesdt.supabase.co';
-    const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZwcnZoZ2Zwc3Jkb3VjdmNlc2R0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Mzg2OTU2NzgsImV4cCI6MjA1NDI3MTY3OH0.50ZsgBvVACQCM6Hapjc_bPhBjRK_RK_x-ihE5bZhIGM';
-    const supabase = createClient(supabaseUrl, supabaseKey);
+const supabaseUrl = 'https://vprvhgfpsrdoucvcesdt.supabase.co';
+const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZwcnZoZ2Zwc3Jkb3VjdmNlc2R0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Mzg2OTU2NzgsImV4cCI6MjA1NDI3MTY3OH0.50ZsgBvVACQCM6Hapjc_bPhBjRK_RK_x-ihE5bZhIGM';
+const supabase = createClient(supabaseUrl, supabaseKey);
 
-    const CATALOG_URL = 'https://la-belle-cosmeticos.com'; // Substitua com o URL do seu site
+function ProductCatalog({ selectedProduct, setSelectedProduct }) {
+  const [products, setProducts] = useState([]);
+  const [nome, setNome] = useState('');
+  const [descricao, setDescricao] = useState('');
+  const [imagens, setImagens] = useState([]);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [searchTerm, setSearchTerm] = useState('');
 
-    function ProductCatalog({ selectedProduct, setSelectedProduct }) {
-      const [products, setProducts] = useState([]);
-      const [nome, setNome] = useState('');
-      const [preco, setPreco] = useState('');
-      const [descricao, setDescricao] = useState('');
-      const [imagens, setImagens] = useState([]); // Changed to array
-      const [isModalOpen, setIsModalOpen] = useState(false);
-      const [searchTerm, setSearchTerm] = useState('');
-      const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-      const [editNome, setEditNome] = useState('');
-      const [editPreco, setEditPreco] = useState('');
-      const [editDescricao, setEditDescricao] = useState('');
-      const [editImagens, setEditImagens] = useState([]); // Changed to array
-      const [newEditImagens, setNewEditImagens] = useState(false);
-      const [showConfirmation, setShowConfirmation] = useState(false);
+  // Estados de edição
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editNome, setEditNome] = useState('');
+  const [editDescricao, setEditDescricao] = useState('');
+  const [editImagens, setEditImagens] = useState([]);
+  const [removedEditImagens, setRemovedEditImagens] = useState([]);
+  const [newEditImagens, setNewEditImagens] = useState([]);
 
-      useEffect(() => {
-        carregarProdutos();
-      }, []);
+  // Estados de controle
+  const [showConfirmation, setShowConfirmation] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSharing, setIsSharing] = useState(false);
 
-      async function carregarProdutos() {
-        const { data, error } = await supabase
-          .from('produtos')
-          .select('*');
+  useEffect(() => {
+    carregarProdutos();
+  }, []);
 
-        if (error) {
-          console.error('Erro ao carregar produtos:', error);
-        } else {
-          setProducts(data);
-        }
+  async function carregarProdutos() {
+    const { data, error } = await supabase
+      .from('produtos')
+      .select('*')
+      .order('id', { ascending: false });
+
+    if (error) {
+      console.error('Erro ao carregar produtos:', error);
+    } else {
+      setProducts(data || []);
+    }
+  }
+
+  // Extrai o caminho do arquivo no bucket a partir da URL pública para apagar do Storage
+  function extrairCaminhoStorage(url) {
+    try {
+      const marcador = '/storage/v1/object/public/imagens/';
+      const indice = url.indexOf(marcador);
+      if (indice !== -1) {
+        return decodeURIComponent(url.substring(indice + marcador.length));
       }
+      return null;
+    } catch {
+      return null;
+    }
+  }
 
-      async function adicionarProduto(nome, preco, descricao, imagens) {
-        const imageUrls = [];
-        for (const imagem of imagens) {
-          const nomeArquivo = `produtos/${Date.now()}_${imagem.name}`;
-          const { data: imagemData, error: uploadError } = await supabase.storage
-            .from('imagens')
-            .upload(nomeArquivo, imagem);
-
-          if (uploadError) {
-            console.error('Erro ao fazer upload da imagem:', uploadError);
-            alert('Erro ao enviar a imagem. Tente novamente.');
-            return;
-          }
-
-          const { data: urlData } = supabase.storage
-            .from('imagens')
-            .getPublicUrl(imagemData.path);
-
-          imageUrls.push(urlData.publicUrl);
-        }
-
-        const { data: produtoData, error: dbError } = await supabase
-          .from('produtos')
-          .insert([{ nome, preco, descricao, imagens_url: imageUrls }]);
-
-        if (dbError) {
-          console.error('Erro ao salvar produto:', dbError);
-          alert('Erro ao salvar o produto. Tente novamente.');
-        } else {
-          console.log('Produto adicionado com sucesso!');
-          alert('Produto adicionado com sucesso!');
-          carregarProdutos();
-          closeModal();
-        }
+  async function apagarImagensDoStorage(urls) {
+    const caminhos = urls.map(extrairCaminhoStorage).filter(Boolean);
+    if (caminhos.length > 0) {
+      const { error } = await supabase.storage.from('imagens').remove(caminhos);
+      if (error) {
+        console.error('Aviso ao remover imagens antigas do Storage:', error);
       }
+    }
+  }
 
-      async function confirmDelete(productId) {
-        const { error } = await supabase
-          .from('produtos')
-          .delete()
-          .match({ id: productId });
+  async function adicionarProduto(nomeProd, descProd, arquivosImagens) {
+    setIsSaving(true);
+    try {
+      const imageUrls = [];
+      for (const imagem of arquivosImagens) {
+        const nomeLimpo = imagem.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const nomeArquivo = `produtos/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${nomeLimpo}`;
+        const { data: imagemData, error: uploadError } = await supabase.storage
+          .from('imagens')
+          .upload(nomeArquivo, imagem);
 
-        if (error) {
-          console.error('Erro ao excluir produto:', error);
-          alert('Erro ao excluir o produto. Tente novamente.');
-        } else {
-          console.log('Produto excluído com sucesso!');
-          alert('Produto excluído com sucesso!');
-          carregarProdutos();
-          setSelectedProduct(null); // Close the modal
-        }
-        setShowConfirmation(false);
-      }
-
-      const deleteProduct = (productId) => {
-        setShowConfirmation(true);
-      };
-
-      const editProduct = (product) => {
-        setEditNome(product.nome);
-        setEditPreco(product.preco);
-        setEditDescricao(product.descricao);
-        setEditImagens(product.imagens_url || []);
-        setNewEditImagens(false);
-        setIsEditModalOpen(true);
-      };
-
-      async function handleEditSubmit(productId) {
-        if (!productId) {
-          console.error('Product ID is missing.');
-          alert('Product ID is missing. Please try again.');
+        if (uploadError) {
+          console.error('Erro ao fazer upload da imagem:', uploadError);
+          alert('Erro ao enviar a imagem. Tente novamente.');
           return;
         }
 
-        const imageUrls = [];
-        if (newEditImagens) {
-          const nomeArquivo = `produtos/${Date.now()}_${newEditImagens.name}`;
-          const { data: imagemData, error: uploadError } = await supabase.storage
-            .from('imagens')
-            .upload(nomeArquivo, newEditImagens);
+        const { data: urlData } = supabase.storage
+          .from('imagens')
+          .getPublicUrl(imagemData.path);
 
-          if (uploadError) {
-            console.error('Erro ao fazer upload da imagem:', uploadError);
-            alert('Erro ao enviar a imagem. Tente novamente.');
-            return;
-          }
-
-          const { data: urlData } = supabase.storage
-            .from('imagens')
-            .getPublicUrl(imagemData.path);
-
-          imageUrls.push(urlData.publicUrl);
-        }
-
-        const updates = {
-          nome: editNome,
-          preco: editPreco,
-          descricao: editDescricao,
-          imagens_url: [...editImagens, ...imageUrls],
-        };
-
-        const { error } = await supabase
-          .from('produtos')
-          .update(updates)
-          .match({ id: productId });
-
-        if (error) {
-          console.error('Erro ao atualizar produto:', error);
-          alert('Erro ao atualizar o produto. Tente novamente.');
-        } else {
-          console.log('Produto atualizado com sucesso!');
-          alert('Produto atualizado com sucesso!');
-          carregarProdutos();
-          setIsEditModalOpen(false);
-          setSelectedProduct({
-            ...selectedProduct,
-            nome: editNome,
-            preco: editPreco,
-            descricao: editDescricao,
-            imagens_url: updates.imagens_url,
-          });
-        }
+        imageUrls.push(urlData.publicUrl);
       }
 
-      const handleSubmit = async (e) => {
-        e.preventDefault();
-        if (!nome || !preco || imagens.length === 0) {
-          alert('Por favor, preencha todos os campos e adicione pelo menos uma imagem.');
-          return;
-        }
-        await adicionarProduto(nome, parseFloat(preco), descricao, imagens);
-        setNome('');
-        setPreco('');
-        setDescricao('');
-        setImagens([]);
-      };
+      // Envia preco: 0 apenas para manter compatibilidade caso a coluna seja obrigatória no banco
+      const { error: dbError } = await supabase
+        .from('produtos')
+        .insert([{ nome: nomeProd, preco: 0, descricao: descProd, imagens_url: imageUrls }]);
 
-      const openModal = () => {
-        setIsModalOpen(true);
-      };
+      if (dbError) {
+        console.error('Erro ao salvar produto:', dbError);
+        alert('Erro ao salvar o produto. Tente novamente.');
+      } else {
+        await carregarProdutos();
+        closeModal();
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
-      const closeModal = () => {
-        setIsModalOpen(false);
-        setNome('');
-        setPreco('');
-        setDescricao('');
-        setImagens([]);
-      };
+  async function confirmDelete(productId) {
+    setIsSaving(true);
+    try {
+      if (selectedProduct && Array.isArray(selectedProduct.imagens_url)) {
+        await apagarImagensDoStorage(selectedProduct.imagens_url);
+      }
 
-      const openProductDetails = (product) => {
-        setSelectedProduct(product);
-      };
+      const { error } = await supabase
+        .from('produtos')
+        .delete()
+        .match({ id: productId });
 
-      const closeProductDetails = () => {
+      if (error) {
+        console.error('Erro ao excluir produto:', error);
+        alert('Erro ao excluir o produto. Tente novamente.');
+      } else {
+        await carregarProdutos();
         setSelectedProduct(null);
-      };
+      }
+      setShowConfirmation(false);
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
-      const truncateDescription = (description, maxLength) => {
-        if (!description) return '';
-        return description.length > maxLength ? description.substring(0, maxLength) + '...' : description;
-      };
+  const editProduct = (product) => {
+    setEditNome(product.nome || '');
+    setEditDescricao(product.descricao || '');
+    setEditImagens(Array.isArray(product.imagens_url) ? [...product.imagens_url] : []);
+    setRemovedEditImagens([]);
+    setNewEditImagens([]);
+    setIsEditModalOpen(true);
+  };
 
-      const handleSearchChange = (e) => {
-        setSearchTerm(e.target.value);
-      };
+  async function handleEditSubmit(productId) {
+    if (!productId) return;
+    if (!editNome.trim()) {
+      alert('O nome do produto não pode ficar vazio.');
+      return;
+    }
 
-      const shareOnWhatsApp = () => {
-        if (selectedProduct && selectedProduct.imagens_url) {
-          const imageUrls = selectedProduct.imagens_url;
-          let message = "";
-          imageUrls.forEach(url => {
-            message += `Imagem: ${url}\n`;
-          });
-          message += `\nNome do produto: ${selectedProduct.nome}\n\n`;
-          message += `Preço: R$ ${parseFloat(selectedProduct.preco).toFixed(2)}\n\n`;
-          message += `Descrição: ${selectedProduct.descricao}\n`;
+    setIsSaving(true);
+    try {
+      const novasUrls = [];
+      for (const arquivo of newEditImagens) {
+        const nomeLimpo = arquivo.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const nomeArquivo = `produtos/${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${nomeLimpo}`;
+        const { data: imagemData, error: uploadError } = await supabase.storage
+          .from('imagens')
+          .upload(nomeArquivo, arquivo);
 
-          const encodedMessage = encodeURIComponent(message);
-          const whatsappURL = `https://wa.me/?text=${encodedMessage}`;
-          window.open(whatsappURL, '_blank');
+        if (uploadError) {
+          console.error('Erro ao fazer upload da imagem:', uploadError);
+          alert('Erro ao enviar a nova imagem. Tente novamente.');
+          return;
         }
-      };
 
-      const handleImageChange = (e) => {
-        const files = Array.from(e.target.files);
-        setImagens(files);
-      };
+        const { data: urlData } = supabase.storage
+          .from('imagens')
+          .getPublicUrl(imagemData.path);
 
-      const removeImage = (index) => {
-        setImagens(prevImages => {
-          const newImages = [...prevImages];
-          newImages.splice(index, 1);
-          return newImages;
-        });
-      };
-
-      const handleEditImageChange = (e) => {
-        setNewEditImagens(e.target.files[0]);
-      };
-
-      const removeEditImage = (index) => {
-        const newImages = [...editImagens];
-        newImages.splice(index, 1);
-        setEditImagens(newImages);
-      };
-
-      // Function to remove accents from a string
-      function removeAccents(str) {
-        return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        novasUrls.push(urlData.publicUrl);
       }
 
-      const filteredProducts = products.filter(product => {
-        const searchTermWithoutAccents = removeAccents(searchTerm.toLowerCase());
-        const productNameWithoutAccents = removeAccents(product.nome.toLowerCase());
-        return productNameWithoutAccents.includes(searchTermWithoutAccents);
-      });
+      const imagensFinais = [...editImagens, ...novasUrls];
 
-      return (
-        <div className="product-catalog-container">
-          <h1>Catálogo de Produtos</h1>
+      const updates = {
+        nome: editNome,
+        descricao: editDescricao,
+        imagens_url: imagensFinais,
+      };
+
+      const { error } = await supabase
+        .from('produtos')
+        .update(updates)
+        .match({ id: productId });
+
+      if (error) {
+        console.error('Erro ao atualizar produto:', error);
+        alert('Erro ao atualizar o produto. Tente novamente.');
+      } else {
+        // Apaga do Storage as imagens antigas que foram removidas
+        if (removedEditImagens.length > 0) {
+          await apagarImagensDoStorage(removedEditImagens);
+        }
+
+        await carregarProdutos();
+        setIsEditModalOpen(false);
+        setSelectedProduct({
+          ...selectedProduct,
+          nome: editNome,
+          descricao: editDescricao,
+          imagens_url: imagensFinais,
+        });
+      }
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!nome.trim() || imagens.length === 0) {
+      alert('Por favor, preencha o nome e adicione pelo menos uma imagem.');
+      return;
+    }
+    await adicionarProduto(nome, descricao, imagens);
+  };
+
+  const openModal = () => setIsModalOpen(true);
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setNome('');
+    setDescricao('');
+    setImagens([]);
+  };
+
+  const truncateDescription = (description, maxLength) => {
+    if (!description) return '';
+    return description.length > maxLength
+      ? description.substring(0, maxLength) + '...'
+      : description;
+  };
+
+  // Compartilha TODAS as imagens + nome e descrição (sem link do site e sem preço)
+  const shareOnWhatsApp = async () => {
+    if (!selectedProduct) return;
+
+    const textoMensagem = selectedProduct.descricao
+      ? `*${selectedProduct.nome}*\n\n${selectedProduct.descricao}`
+      : `*${selectedProduct.nome}*`;
+
+    const urls = Array.isArray(selectedProduct.imagens_url)
+      ? selectedProduct.imagens_url
+      : [];
+
+    setIsSharing(true);
+    try {
+      if (navigator.share && urls.length > 0) {
+        const arquivos = [];
+        for (let i = 0; i < urls.length; i++) {
+          const response = await fetch(urls[i]);
+          const blob = await response.blob();
+          const extensao = blob.type.split('/')[1] || 'jpg';
+          const file = new File([blob], `produto_${i + 1}.${extensao}`, {
+            type: blob.type || 'image/jpeg',
+          });
+          arquivos.push(file);
+        }
+
+        if (navigator.canShare && navigator.canShare({ files: arquivos })) {
+          await navigator.share({
+            files: arquivos,
+            title: selectedProduct.nome,
+            text: textoMensagem,
+          });
+          return;
+        }
+      }
+
+      // Plano B para computador (onde o navegador não anexa arquivos direto no WhatsApp Web)
+      const encodedMessage = encodeURIComponent(textoMensagem);
+      window.open(`https://wa.me/?text=${encodedMessage}`, '_blank');
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.error('Erro ao compartilhar:', err);
+        const encodedMessage = encodeURIComponent(textoMensagem);
+        window.open(`https://wa.me/?text=${encodedMessage}`, '_blank');
+      }
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
+  const handleImageChange = (e) => {
+    const files = Array.from(e.target.files);
+    setImagens((prev) => [...prev, ...files]);
+  };
+
+  const removeImage = (index) => {
+    setImagens((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleEditImageChange = (e) => {
+    const files = Array.from(e.target.files);
+    setNewEditImagens((prev) => [...prev, ...files]);
+  };
+
+  const removeEditImage = (index) => {
+    const urlRemovida = editImagens[index];
+    setRemovedEditImagens((prev) => [...prev, urlRemovida]);
+    setEditImagens((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const removeNewEditImage = (index) => {
+    setNewEditImagens((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  function removeAccents(str) {
+    return (str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  const filteredProducts = products.filter((product) => {
+    const search = removeAccents(searchTerm.toLowerCase());
+    const name = removeAccents((product.nome || '').toLowerCase());
+    return name.includes(search);
+  });
+
+  return (
+    <div className="product-catalog-container">
+      <div className="catalog-toolbar">
+        <div className="search-box">
+          <i className="fas fa-search search-icon"></i>
           <input
             type="text"
             placeholder="Pesquisar produto..."
             value={searchTerm}
-            onChange={handleSearchChange}
+            onChange={(e) => setSearchTerm(e.target.value)}
             className="search-input"
           />
-          <button onClick={openModal} className="add-product-button">Adicionar Produto</button>
+        </div>
+        <button onClick={openModal} className="add-product-button">
+          <i className="fas fa-plus"></i> Adicionar Produto
+        </button>
+      </div>
 
-          {isModalOpen && (
-            <div className="modal">
-              <div className="modal-content">
-                <span className="close" onClick={closeModal}>&times;</span>
-                <h2>Adicionar Novo Produto</h2>
-                <form id="formProduto" onSubmit={handleSubmit}>
-                  <label>
-                    Nome:
-                    <input
-                      type="text"
-                      id="nome"
-                      placeholder="Nome do Produto"
-                      required
-                      value={nome}
-                      onChange={(e) => setNome(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Preço:
-                    <input
-                      type="number"
-                      id="preco"
-                      placeholder="Preço"
-                      required
-                      value={preco}
-                      onChange={(e) => setPreco(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Descrição:
-                    <textarea
-                      id="descricao"
-                      placeholder="Descrição"
-                      value={descricao}
-                      onChange={(e) => setDescricao(e.target.value)}
-                    />
-                  </label>
-                  <label>
-                    Imagens:
-                    <input
-                      type="file"
-                      id="imagem"
-                      accept="image/*"
-                      multiple
-                      required
-                      onChange={handleImageChange}
-                    />
-                  </label>
-                  <div>
-                    {imagens.map((imagem, index) => {
-                      // Check if imagem is a File object or a URL string
-                      const imageUrl = imagem instanceof File ? URL.createObjectURL(imagem) : imagem;
-                      return (
-                        <div key={imagem.name + index} style={{ display: 'inline-block', margin: '5px' }}>
-                          <img
-                            src={imageUrl}
-                            alt={`Imagem ${index + 1}`}
-                            style={{ width: '50px', height: '50px', objectFit: 'cover' }}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <button type="submit">Salvar Produto</button>
-                </form>
-              </div>
-            </div>
-          )}
+      {/* Modal: Adicionar Produto */}
+      {isModalOpen && (
+        <div className="modal" onClick={closeModal}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <button className="close" onClick={closeModal} aria-label="Fechar">&times;</button>
+            <h2>Novo Produto</h2>
+            <form id="formProduto" onSubmit={handleSubmit} className="product-form">
+              <label>
+                Nome do Produto
+                <input
+                  type="text"
+                  placeholder="Ex: Hidratante Corporal..."
+                  required
+                  value={nome}
+                  onChange={(e) => setNome(e.target.value)}
+                />
+              </label>
 
-          <h2>Produtos Cadastrados</h2>
-          <div className="product-list">
-            {filteredProducts.map((produto) => (
-              <div className="product-card" key={produto.id} onClick={() => openProductDetails(produto)}>
-                {Array.isArray(produto.imagens_url) ? (
-                  produto.imagens_url.map((imageUrl, index) => (
-                    <img key={index} src={imageUrl} alt={produto.nome} style={{ width: '100px', height: '100px', objectFit: 'cover', margin: '5px' }} />
-                  ))
-                ) : (
-                  // Handle the case where produto.imagens_url is not an array
-                  <p>No images available</p>
-                )}
-                <h3>{produto.nome}</h3>
-                <p className="product-price">R$ {typeof produto.preco === 'number' ? produto.preco.toFixed(2) : parseFloat(produto.preco).toFixed(2)}</p>
-                <p>{truncateDescription(produto.descricao, 50)}</p>
-              </div>
-            ))}
+              <label>
+                Descrição
+                <textarea
+                  rows="4"
+                  placeholder="Detalhes que serão enviados para a cliente no WhatsApp..."
+                  value={descricao}
+                  onChange={(e) => setDescricao(e.target.value)}
+                />
+              </label>
+
+              <label>
+                Imagens do Produto
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleImageChange}
+                />
+              </label>
+
+              {imagens.length > 0 && (
+                <div className="preview-grid">
+                  {imagens.map((imagem, index) => (
+                    <div key={index} className="image-preview-container">
+                      <img src={URL.createObjectURL(imagem)} alt={`Prévia ${index + 1}`} />
+                      <button
+                        type="button"
+                        className="remove-image-button"
+                        onClick={() => removeImage(index)}
+                        title="Remover imagem"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button type="submit" className="primary-btn" disabled={isSaving}>
+                {isSaving ? 'Salvando...' : 'Salvar Produto'}
+              </button>
+            </form>
           </div>
+        </div>
+      )}
 
-          {selectedProduct && (
-            <div className="modal">
-              <div className="modal-content">
-                <span className="close" onClick={closeProductDetails}>&times;</span>
-                <h2>Detalhes do Produto</h2>
-                <h3>{selectedProduct.nome}</h3>
-                {Array.isArray(selectedProduct.imagens_url) ? (
-                  selectedProduct.imagens_url.map((imageUrl, index) => (
-                    <img key={index} src={imageUrl} alt={selectedProduct.nome} style={{ width: '200px', height: '200px', objectFit: 'cover', margin: '5px' }} />
-                  ))
-                ) : (
-                  // Handle the case where selectedProduct.imagens_url is not an array
-                  <p>No images available</p>
-                )}
-                <p>Preço: R$ {typeof selectedProduct.preco === 'number' ? selectedProduct.preco.toFixed(2) : parseFloat(selectedProduct.preco).toFixed(2)}</p>
-                <p>{selectedProduct.descricao}</p>
-                <div className="product-actions">
-                  <button className="icon-button delete-button" onClick={() => deleteProduct(selectedProduct.id)}>
-                    <i className="fas fa-trash-alt"></i>
-                  </button>
-                  <button className="icon-button edit-button" onClick={() => editProduct(selectedProduct)}>
-                    <i className="fas fa-edit"></i>
-                  </button>
-                  <button className="icon-button whatsapp-button" onClick={shareOnWhatsApp}>
-                    <i className="fab fa-whatsapp"></i>
-                  </button>
+      {/* Lista de Produtos */}
+      {filteredProducts.length === 0 ? (
+        <div className="empty-state">
+          <p>Nenhum produto encontrado.</p>
+        </div>
+      ) : (
+        <div className="product-list">
+          {filteredProducts.map((produto) => {
+            const primeiraFoto =
+              Array.isArray(produto.imagens_url) && produto.imagens_url.length > 0
+                ? produto.imagens_url[0]
+                : null;
+            const totalFotos = Array.isArray(produto.imagens_url)
+              ? produto.imagens_url.length
+              : 0;
+
+            return (
+              <div
+                className="product-card"
+                key={produto.id}
+                onClick={() => setSelectedProduct(produto)}
+              >
+                <div className="product-image-wrapper">
+                  {primeiraFoto ? (
+                    <img src={primeiraFoto} alt={produto.nome} />
+                  ) : (
+                    <div className="no-image-placeholder">Sem imagem</div>
+                  )}
+                  {totalFotos > 1 && (
+                    <span className="photo-count-badge">
+                      <i className="fas fa-images"></i> {totalFotos}
+                    </span>
+                  )}
+                </div>
+                <div className="product-card-body">
+                  <h3>{produto.nome}</h3>
+                  <p className="product-card-desc">
+                    {truncateDescription(produto.descricao, 75)}
+                  </p>
                 </div>
               </div>
-            </div>
-          )}
-
-          {isEditModalOpen && selectedProduct && (
-            <div className="modal">
-              <div className="modal-content">
-                <span className="close" onClick={() => setIsEditModalOpen(false)}>&times;</span>
-                <h2>Editar Produto</h2>
-                <label>
-                  Nome:
-                  <input
-                    type="text"
-                    value={editNome}
-                    onChange={(e) => setEditNome(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Preço:
-                  <input
-                    type="number"
-                    value={editPreco}
-                    onChange={(e) => setEditPreco(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Descrição:
-                  <textarea
-                    value={editDescricao}
-                    onChange={(e) => setEditDescricao(e.target.value)}
-                  />
-                </label>
-
-                <label>
-                  Adicionar Imagens:
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleEditImageChange}
-                  />
-                </label>
-
-                <label>
-                  Imagens Existentes:
-                  <div>
-                    {Array.isArray(editImagens) ? (
-                      editImagens.map((imageUrl, index) => (
-                        <div key={index}>
-                          <img src={imageUrl} alt={`Imagem ${index + 1}`} style={{ width: '50px', height: '50px', objectFit: 'cover', margin: '5px' }} />
-                        </div>
-                      ))
-                    ) : (
-                      <p>No images available</p>
-                    )}
-                  </div>
-                </label>
-                <button onClick={() => handleEditSubmit(selectedProduct.id)}>Salvar Edição</button>
-              </div>
-            </div>
-          )}
-
-          {showConfirmation && selectedProduct && (
-            <div className="modal">
-              <div className="modal-content">
-                <span className="close" onClick={() => setShowConfirmation(false)}>&times;</span>
-                <h2>Confirmar Exclusão</h2>
-                <p>Tem certeza que deseja excluir o produto "{selectedProduct.nome}"?</p>
-                <button onClick={() => confirmDelete(selectedProduct.id)}>Confirmar</button>
-                <button onClick={() => setShowConfirmation(false)}>Cancelar</button>
-              </div>
-            </div>
-          )}
+            );
+          })}
         </div>
-      );
-    }
+      )}
 
-    export default ProductCatalog;
+      {/* Modal: Detalhes do Produto */}
+      {selectedProduct && !isEditModalOpen && !showConfirmation && (
+        <div className="modal" onClick={() => setSelectedProduct(null)}>
+          <div className="modal-content details-modal" onClick={(e) => e.stopPropagation()}>
+            <button className="close" onClick={() => setSelectedProduct(null)} aria-label="Fechar">
+              &times;
+            </button>
+            <h2 className="details-title">{selectedProduct.nome}</h2>
+
+            <div className="details-gallery">
+              {Array.isArray(selectedProduct.imagens_url) &&
+              selectedProduct.imagens_url.length > 0 ? (
+                selectedProduct.imagens_url.map((imageUrl, index) => (
+                  <img
+                    key={index}
+                    src={imageUrl}
+                    alt={`${selectedProduct.nome} ${index + 1}`}
+                  />
+                ))
+              ) : (
+                <p className="no-image-text">Nenhuma imagem cadastrada</p>
+              )}
+            </div>
+
+            {selectedProduct.descricao && (
+              <p className="details-description">{selectedProduct.descricao}</p>
+            )}
+
+            <div className="product-actions">
+              <button
+                className="whatsapp-share-btn"
+                onClick={shareOnWhatsApp}
+                disabled={isSharing}
+              >
+                <i className="fab fa-whatsapp"></i>
+                {isSharing ? ' Preparando fotos...' : ' Enviar no WhatsApp'}
+              </button>
+
+              <div className="secondary-actions">
+                <button
+                  className="icon-button edit-button"
+                  onClick={() => editProduct(selectedProduct)}
+                  title="Editar produto"
+                >
+                  <i className="fas fa-edit"></i>
+                </button>
+                <button
+                  className="icon-button delete-button"
+                  onClick={() => setShowConfirmation(true)}
+                  title="Excluir produto"
+                >
+                  <i className="fas fa-trash-alt"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Editar Produto */}
+      {isEditModalOpen && selectedProduct && (
+        <div className="modal" onClick={() => setIsEditModalOpen(false)}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <button className="close" onClick={() => setIsEditModalOpen(false)} aria-label="Fechar">
+              &times;
+            </button>
+            <h2>Editar Produto</h2>
+
+            <div className="product-form">
+              <label>
+                Nome do Produto
+                <input
+                  type="text"
+                  value={editNome}
+                  onChange={(e) => setEditNome(e.target.value)}
+                />
+              </label>
+
+              <label>
+                Descrição
+                <textarea
+                  rows="4"
+                  value={editDescricao}
+                  onChange={(e) => setEditDescricao(e.target.value)}
+                />
+              </label>
+
+              <label>
+                Imagens Atuais (clique no X para apagar)
+                <div className="preview-grid">
+                  {editImagens.length > 0 ? (
+                    editImagens.map((imageUrl, index) => (
+                      <div key={index} className="image-preview-container">
+                        <img src={imageUrl} alt={`Imagem ${index + 1}`} />
+                        <button
+                          type="button"
+                          className="remove-image-button"
+                          onClick={() => removeEditImage(index)}
+                          title="Remover imagem antiga"
+                        >
+                          &times;
+                        </button>
+                      </div>
+                    ))
+                  ) : (
+                    <span className="helper-text">Nenhuma imagem atual.</span>
+                  )}
+                </div>
+              </label>
+
+              <label>
+                Adicionar Novas Imagens
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleEditImageChange}
+                />
+              </label>
+
+              {newEditImagens.length > 0 && (
+                <div className="preview-grid">
+                  {newEditImagens.map((file, index) => (
+                    <div key={index} className="image-preview-container">
+                      <img src={URL.createObjectURL(file)} alt={`Nova ${index + 1}`} />
+                      <button
+                        type="button"
+                        className="remove-image-button"
+                        onClick={() => removeNewEditImage(index)}
+                        title="Remover nova imagem"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                className="primary-btn"
+                onClick={() => handleEditSubmit(selectedProduct.id)}
+                disabled={isSaving}
+              >
+                {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirmação de Exclusão */}
+      {showConfirmation && selectedProduct && (
+        <div className="modal" onClick={() => setShowConfirmation(false)}>
+          <div className="modal-content confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Confirmar Exclusão</h2>
+            <p>
+              Tem certeza que deseja excluir <strong>{selectedProduct.nome}</strong>?
+            </p>
+            <div className="confirm-actions">
+              <button
+                className="cancel-btn"
+                onClick={() => setShowConfirmation(false)}
+                disabled={isSaving}
+              >
+                Cancelar
+              </button>
+              <button
+                className="danger-btn"
+                onClick={() => confirmDelete(selectedProduct.id)}
+                disabled={isSaving}
+              >
+                {isSaving ? 'Excluindo...' : 'Sim, excluir'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ProductCatalog;
